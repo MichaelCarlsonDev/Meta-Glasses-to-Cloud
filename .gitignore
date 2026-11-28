@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+.DS_Store
+*.app/
+
+# Local authorization, media and queue data
+.env
+.env.*
+rclone.conf
+upload-token
+client_secret*.json
+*.sqlite3*
+GlassesRelayInbox/
+GlassesInbox/
