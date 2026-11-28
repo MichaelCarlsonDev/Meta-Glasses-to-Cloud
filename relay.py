@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import fcntl
 import hashlib
 import json
 import os
@@ -15,6 +14,9 @@ import subprocess
 import sys
 import tempfile
 import time
+
+from host import file_lock
+from progress import cloud_copy, screen
 
 MEDIA = {".jpg", ".jpeg", ".heic", ".heif", ".png", ".dng", ".mov", ".mp4", ".m4v"}
 REMOTE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_. -]*:[^\r\n]*")
@@ -32,7 +34,12 @@ def object_key(digest, original):
 
 
 def stage(source, expected, blobs):
-    fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    if source.is_symlink():
+        return None
+    flags = os.O_RDONLY
+    for flag in ("O_NOFOLLOW", "O_NONBLOCK", "O_BINARY"):
+        flags |= getattr(os, flag, 0)
+    fd = os.open(source, flags)
     temporary = None
     try:
         with os.fdopen(fd, "rb") as incoming:
@@ -143,11 +150,11 @@ class Relay:
     def pending(self):
         return self.db.execute("SELECT count(*) FROM objects WHERE uploaded = 0").fetchone()[0]
 
-    def transfer(self, digest, key):
+    def transfer(self, digest, key, label=None):
         blob = self.blobs / digest
         destination = self.options.remote + key
         base = [self.options.rclone, "--retries", "2", "--low-level-retries", "3",
-                "--contimeout", "15s", "--timeout", "90s", "--stats", "0"]
+                "--contimeout", "15s", "--timeout", "90s"]
         timeout = self.options.transfer_timeout
         # Preserve the media extension so rclone can infer remote MIME metadata.
         fd, named_path = tempfile.mkstemp(dir=self.blobs, prefix=".upload-", suffix=Path(key).suffix)
@@ -156,10 +163,15 @@ class Relay:
         try:
             named_blob.unlink()
             os.link(blob, named_blob)
-            subprocess.run([*base, "copyto", str(named_blob), destination, "--ignore-existing"],
-                           check=True, timeout=timeout)
+            command = [*base, "copyto", str(named_blob), destination, "--ignore-existing"]
+            if label:
+                cloud_copy(command, timeout, label, blob.stat().st_size)
+            else:
+                subprocess.run([*command, "--stats", "0"], check=True, timeout=timeout)
         finally:
             named_blob.unlink(missing_ok=True)
+        if label:
+            screen.show(label, detail="Verifying cloud copy", log=f"Verifying cloud copy: {Path(key).name}")
         result = subprocess.run([*base, "lsjson", destination, "--stat", "--hash-type", "SHA-256",
                                  "--hash-type", "MD5"], check=True, stdout=subprocess.PIPE, timeout=timeout)
         metadata = json.loads(result.stdout)
@@ -186,13 +198,16 @@ class Relay:
             "SELECT digest, key, attempts FROM objects WHERE uploaded = 0 AND retry_at <= ? ORDER BY rowid",
             (float("inf") if self.options.retry_now else time.time(),),
         ).fetchall()
-        for digest, key, attempts in jobs:
+        for index, (digest, key, attempts) in enumerate(jobs, start=1):
+            label = f"Cloud file {index}/{len(jobs)}" if self.options.show_progress else None
+            if label:
+                screen.show(label, 0, 1, detail="Preparing", log=f"{label}: {Path(key).name}")
             try:
-                success = self.transfer(digest, key)
+                success = self.transfer(digest, key, label)
                 if not success:
-                    print(f"Cloud verification failed for {digest[:12]}", file=sys.stderr, flush=True)
+                    screen.note(f"Cloud verification failed for {digest[:12]}", file=sys.stderr)
             except subprocess.TimeoutExpired:
-                print(f"Transfer timed out for {digest[:12]}", file=sys.stderr, flush=True)
+                screen.note(f"Transfer timed out for {digest[:12]}", file=sys.stderr)
                 success = False
             except (subprocess.CalledProcessError, json.JSONDecodeError):
                 success = False
@@ -201,15 +216,19 @@ class Relay:
                     self.db.execute("UPDATE objects SET uploaded = 1 WHERE digest = ?", (digest,))
                 (self.blobs / digest).unlink(missing_ok=True)
                 sent += 1
+                if self.options.show_progress:
+                    screen.show("Cloud verified", sent, len(jobs), detail=f"{sent}/{len(jobs)} files",
+                                log=f"Cloud verified {sent}/{len(jobs)}: {Path(key).name}")
             else:
                 delay = min(1800, 15 * 2 ** min(7, attempts))
                 with self.db:
                     self.db.execute("UPDATE objects SET attempts = attempts + 1, retry_at = ? WHERE digest = ?",
                                     (time.time() + delay, digest))
                 failed += 1
-                print(f"Upload failed for {digest[:12]}. Retry in {delay}s.", file=sys.stderr, flush=True)
+                screen.note(f"Upload failed for {digest[:12]}. Retry in {delay}s.", file=sys.stderr)
                 # Try the next job next pass so an offline remote doesn't stall the whole queue.
                 break
+        screen.clear()
         return sent, failed
 
     def clean_spool(self):
@@ -247,6 +266,7 @@ def cli():
     parser.add_argument("--rclone", default="rclone")
     parser.add_argument("--consume-spool", action="store_true", help="Delete delivered files only from the Relay bridge spool")
     parser.add_argument("--retry-now", action="store_true", help="Ignore retry delays during this run")
+    parser.add_argument("--show-progress", action="store_true", help="Show cloud transfer progress and verification")
     parser.add_argument("--recheck-delivered", action="store_true", help="Verify fresh submissions against the remote even if a receipt already exists")
     parser.add_argument("--settle-seconds", type=int, default=10)
     parser.add_argument("--interval", type=int, default=30)
@@ -269,8 +289,7 @@ def cli():
     if options.consume_spool and (options.source.name != "inbox" or not (options.source / ".glasses-relay-spool").is_file()):
         parser.error("Spool cleanup is reserved for an explicitly marked bridge inbox")
     options.state.mkdir(parents=True, mode=0o700, exist_ok=True)
-    with (options.state / "run.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with file_lock(options.state / "run.lock"):
         with sqlite3.connect(options.state / "relay.sqlite3") as db:
             db.execute("PRAGMA journal_mode = WAL")
             relay = Relay(options, db)
@@ -286,7 +305,8 @@ def cli():
 
 
 if __name__ == "__main__":
-    os.umask(0o077)
+    if os.name != "nt":
+        os.umask(0o077)
     try:
         sys.exit(cli())
     except (OSError, ValueError, sqlite3.Error) as error:

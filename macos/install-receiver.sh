@@ -42,7 +42,7 @@ if not any(address in ipaddress.IPv4Network(block) for block in private):
 app = Path.home() / "Library/Application Support/GlassesRelay/Receiver"
 app.mkdir(parents=True, mode=0o700, exist_ok=True)
 Path(agent).parent.mkdir(parents=True, mode=0o700, exist_ok=True)
-for filename in ("relay.py", "receive.py"):
+for filename in ("relay.py", "receive.py", "progress.py", "host.py"):
     shutil.copyfile(Path(project) / filename, app / filename)
 job = {
     "Label": "org.glassesrelay.receiver",

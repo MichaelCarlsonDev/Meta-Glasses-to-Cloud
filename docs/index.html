@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Glasses Relay is an open-source tool for backing up your Meta glasses photos and videos from your iPhone to your Mac and Google Drive.">
+  <meta name="description" content="Glasses Relay is an open-source tool for backing up your Meta glasses photos and videos from your iPhone to your Mac, Google Photos, or Google Drive.">
   <title>Glasses Relay</title>
   <link rel="stylesheet" href="style.css">
 </head>
@@ -11,13 +11,13 @@
   <header><a href="./">Glasses Relay</a><nav aria-label="Site"><a href="privacy.html">Privacy policy</a><a href="terms.html">Terms</a></nav></header>
   <main>
     <h1>Back up your glasses captures when you choose.</h1>
-    <p class="intro">Glasses Relay is a free, MIT-licensed tool for moving photos and videos from a selected iPhone Photos album to your Mac and your own Google Drive.</p>
+    <p class="intro">Glasses Relay is a free, MIT-licensed tool for moving photos and videos from a selected iPhone Photos album to your Mac and your own Google Photos or Google Drive account.</p>
     <ol>
       <li>Start a batch on your Mac with <code>python3 batch.py</code>. The receiver displays its local address.</li>
       <li>Run your iPhone Shortcut to send the album's captures over your home network.</li>
-      <li>Glasses Relay uploads the batch through rclone, checks the cloud files, and removes verified copies from its local staging folder.</li>
+      <li>Glasses Relay uploads the batch through rclone. It can confirm captures in a Google Photos album and verify original file copies in Google Drive.</li>
     </ol>
-    <p>Google Drive access is used to create the backup folder, upload media, and verify each cloud copy. Your originals stay in iPhone Photos. You can also use the receiver for local-only backups.</p>
+    <p>Google Drive access is used to create the backup folder, upload media, and verify each cloud copy. Google Photos access is used to create an album, upload captures, and confirm their presence. Photos-only uploads retain a local original by default. You can opt into clearing Mac staging after Google Photos confirms the item and it passes the read-back check, or after a fresh exact album match if Google reports that a video is processing or returns a video read-back 404. Your originals stay in iPhone Photos. You can also use the receiver for local-only backups.</p>
     <section aria-labelledby="shortcut-setup">
       <h2 id="shortcut-setup">iPhone Shortcut example</h2>
       <p>Find the Meta AI album, ask for your Mac’s local IP address, then send each photo or video to the receiver.</p>

@@ -27,6 +27,8 @@ bundle="$build_dir/Glasses Relay.app"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
 cp "$project_dir/macos/Info.plist" "$bundle/Contents/"
 cp "$project_dir/relay.py" "$bundle/Contents/Resources/"
+cp "$project_dir/progress.py" "$bundle/Contents/Resources/"
+cp "$project_dir/host.py" "$bundle/Contents/Resources/"
 "$python_path" - "$bundle/Contents/Resources/runtime.json" "$python_path" "$rclone_path" <<'PY'
 import json
 from pathlib import Path

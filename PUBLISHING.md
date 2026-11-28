@@ -30,7 +30,7 @@ Enter the hostname without a protocol or repository path in Authorized domains. 
 
 Google may require ownership verification of the authorized domain. If Google will not accept or verify the hosted GitHub Pages hostname, publish the same pages under a custom domain you control and verify it in Google Search Console using an account that is an owner or editor of the Cloud project. Use that domain for the URLs and Authorized domains. Do not enter `github.com` or `github.io` by themselves.
 
-Save Branding, then go to [Audience](https://console.cloud.google.com/auth/audience) and check **Publish app**. Google controls publication and may require additional branding or verification steps. For the backup-only setup, the rclone Desktop OAuth client requests `drive.file` and rclone creates the backup folder. The website URL goes in Branding and is separate from the Desktop client's local OAuth callback.
+Save Branding, then go to [Audience](https://console.cloud.google.com/auth/audience) and check **Publish app**. Google controls publication and may require additional branding or verification steps. For the backup-only setup, the rclone Desktop OAuth client requests `drive.file` and rclone creates the backup folder. For a Google Photos remote, enable the Photos Library API and add the [Photos scopes](GOOGLE-PHOTOS-SETUP.md#authorize-the-remote). The website URL goes in Branding and is separate from the Desktop client's local OAuth callback.
 
 - [GitHub Pages publishing source](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
 - [Google OAuth branding and domain requirements](https://developers.google.com/identity/verification/authentication-policy-compliance)

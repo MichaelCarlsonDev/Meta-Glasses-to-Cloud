@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager
-import fcntl
 import hashlib
 import hmac
 from http import HTTPStatus
@@ -21,6 +19,7 @@ import threading
 import time
 from urllib.parse import unquote
 
+from host import file_lock, token_path
 from relay import MEDIA
 
 MIB = 1024 * 1024
@@ -42,7 +41,7 @@ def load_token(path):
             file.write(secrets.token_urlsafe(32) + "\n")
     except FileExistsError:
         pass
-    if path.is_symlink() or not path.is_file() or path.stat().st_mode & 0o077:
+    if path.is_symlink() or not path.is_file() or (os.name != "nt" and path.stat().st_mode & 0o077):
         raise ValueError("Token file must be a private regular file (chmod 600).")
     value = path.read_text(encoding="ascii").strip()
     if not TOKEN.fullmatch(value):
@@ -69,6 +68,8 @@ def media_name(header, sample, digest):
         else:
             raise RequestError(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "Supply a supported media file name.")
     stem = re.sub(r"[^A-Za-z0-9_.-]+", "-", stem).strip("._-")[:96] or "capture-" + digest[:12]
+    if re.fullmatch(r"(?i)(con|prn|aux|nul|com[1-9]|lpt[1-9])", stem.split(".", 1)[0]):
+        stem = "capture-" + stem
     return stem + extension.lower()
 
 
@@ -117,7 +118,7 @@ class Receiver(ThreadingHTTPServer):
 
     def existing(self, digest):
         directory = self.inbox / digest[:2] / digest
-        if not directory.is_dir():
+        if directory.is_symlink() or directory.parent.is_symlink() or not directory.is_dir():
             return None
         return next((p for p in directory.iterdir() if p.is_file() and not p.is_symlink()), None)
 
@@ -128,7 +129,7 @@ class Receiver(ThreadingHTTPServer):
                 return False, existing
             path = self.inbox / digest[:2] / digest / filename
             path.parent.mkdir(parents=True, exist_ok=True)
-            os.link(temporary, path)
+            os.replace(temporary, path)
             return True, path
 
 
@@ -226,26 +227,35 @@ class UploadHandler(BaseHTTPRequestHandler):
             if self.rfile.read(2) != b"\r\n":
                 raise RequestError(HTTPStatus.BAD_REQUEST, "Missing chunk delimiter.")
 
+    def report_progress(self, size):
+        pass
+
     def save(self):
         digest = hashlib.sha256()
         sample = bytearray()
         size = 0
-        with tempfile.NamedTemporaryFile(dir=self.server.scratch, prefix="incoming-") as file:
-            for data in self.body_chunks():
-                if shutil.disk_usage(self.server.inbox).free < self.server.options.reserve_bytes + len(data):
-                    raise RequestError(HTTPStatus.INSUFFICIENT_STORAGE, "Receiver is low on disk space.")
-                if len(sample) < 32:
-                    sample.extend(data[:32 - len(sample)])
-                digest.update(data)
-                size += len(data)
-                file.write(data)
-            if not size:
-                raise RequestError(HTTPStatus.BAD_REQUEST, "Empty upload.")
-            content_hash = digest.hexdigest()
-            filename = media_name(self.headers.get("X-Filename"), sample, content_hash)
-            file.flush()
-            os.fsync(file.fileno())
-            created, path = self.server.commit(file.name, filename, content_hash)
+        with tempfile.NamedTemporaryFile(dir=self.server.scratch, prefix="incoming-", delete=False) as file:
+            temporary = Path(file.name)
+        try:
+            with temporary.open("wb") as file:
+                for data in self.body_chunks():
+                    if shutil.disk_usage(self.server.inbox).free < self.server.options.reserve_bytes + len(data):
+                        raise RequestError(HTTPStatus.INSUFFICIENT_STORAGE, "Receiver is low on disk space.")
+                    if len(sample) < 32:
+                        sample.extend(data[:32 - len(sample)])
+                    digest.update(data)
+                    size += len(data)
+                    file.write(data)
+                    self.report_progress(size)
+                if not size:
+                    raise RequestError(HTTPStatus.BAD_REQUEST, "Empty upload.")
+                content_hash = digest.hexdigest()
+                filename = media_name(self.headers.get("X-Filename"), sample, content_hash)
+                file.flush()
+                os.fsync(file.fileno())
+            created, path = self.server.commit(temporary, filename, content_hash)
+        finally:
+            temporary.unlink(missing_ok=True)
         return (HTTPStatus.CREATED if created else HTTPStatus.OK,
                 {"stored": True, "duplicate": not created, "sha256": content_hash,
                  "bytes": size, "filename": path.name})
@@ -272,11 +282,8 @@ class UploadHandler(BaseHTTPRequestHandler):
         self.send_json(status, result)
 
 
-@contextmanager
 def instance_lock(inbox):
-    with (inbox / ".receiver.lock").open("a") as file:
-        fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        yield
+    return file_lock(inbox / ".receiver.lock")
 
 
 def main():
@@ -284,7 +291,7 @@ def main():
     parser.add_argument("--bind", default="127.0.0.1", help="Use your LAN IPv4 address to accept iPhone uploads")
     parser.add_argument("--port", type=int, default=8788)
     parser.add_argument("--inbox", type=Path, default=Path.home() / "GlassesRelayInbox")
-    parser.add_argument("--token-file", type=Path, default=Path.home() / ".config/glasses-relay/upload-token")
+    parser.add_argument("--token-file", type=Path, default=token_path())
     parser.add_argument("--max-mib", type=int, default=2048)
     parser.add_argument("--reserve-mib", type=int, default=512)
     parser.add_argument("--upload-timeout", type=int, default=600)
@@ -322,7 +329,8 @@ def main():
 
 
 if __name__ == "__main__":
-    os.umask(0o077)
+    if os.name != "nt":
+        os.umask(0o077)
     try:
         main()
     except (OSError, ValueError) as error:

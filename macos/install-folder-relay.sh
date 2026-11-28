@@ -60,6 +60,8 @@ for directory in (inbox, app, state, Path(agent).parent):
     directory.mkdir(parents=True, mode=0o700, exist_ok=True)
 script = app / "relay.py"
 shutil.copyfile(source, script)
+shutil.copyfile(Path(source).with_name("progress.py"), app / "progress.py")
+shutil.copyfile(Path(source).with_name("host.py"), app / "host.py")
 job = {
     "Label": "org.glassesrelay.folder",
     "ProgramArguments": [python, str(script), "once", "--source", str(inbox),
